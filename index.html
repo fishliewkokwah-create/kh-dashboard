@@ -6,6 +6,7 @@
 <title>KH Reactor — Reef Alkalinity Control</title>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
   :root{
     --deep:#081A22; --panel:#0D2530; --line:#16394A;
@@ -94,6 +95,11 @@
   .spin-dot{width:12px;height:12px;border-radius:50%;background:var(--slate);flex-shrink:0}
   .spin-dot.on{background:var(--aqua);animation:pulse 1.2s infinite;box-shadow:0 0 10px var(--aqua)}
   [hidden]{display:none!important}
+  .chk-view{min-width:0}
+  .chk3d{position:relative}
+  .chk3d canvas{display:block;border-radius:8px;border:1px solid var(--line);cursor:grab}
+  .chk3d canvas:active{cursor:grabbing}
+  .chk3d-hint{position:absolute;left:10px;bottom:8px;font-family:'IBM Plex Mono';font-size:.62rem;color:#4F6A76;pointer-events:none}
 
   .chk-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
   .seg{display:flex;background:#06141B;border:1px solid var(--line);border-radius:8px;padding:3px}
@@ -208,12 +214,22 @@
   <div class="panel chk-panel" id="liveStatusPanel" style="margin-top:14px">
     <div class="chk-head">
       <h2 style="margin:0">Checker <span id="chkModeLabel" style="color:var(--aqua)">· live operation</span></h2>
-      <div class="seg" role="tablist">
-        <button id="segLive" class="on" onclick="setChkMode('live')">Live</button>
-        <button id="segSim" onclick="setChkMode('sim')">Simulate</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <div class="seg" role="tablist" aria-label="View">
+          <button id="v3d" class="on" onclick="setChkView('3d')">3D</button>
+          <button id="v2d" onclick="setChkView('2d')">2D</button>
+        </div>
+        <div class="seg" role="tablist" aria-label="Mode">
+          <button id="segLive" class="on" onclick="setChkMode('live')">Live</button>
+          <button id="segSim" onclick="setChkMode('sim')">Simulate</button>
+        </div>
       </div>
     </div>
     <div class="chk-body">
+      <div class="chk-view">
+      <div id="chk3dWrap" class="chk3d" hidden>
+        <div class="chk3d-hint">drag to rotate · pinch or scroll to zoom · double-tap to reset</div>
+      </div>
       <svg id="chk" data-stage="idle" viewBox="0 0 760 320" role="img" aria-label="Animated diagram of the KH checker and its current step">
         <defs>
           <linearGradient id="gWater" x1="0" y1="0" x2="0" y2="1">
@@ -319,6 +335,7 @@
         <text x="372" y="160" class="val big" style="text-anchor:end" id="svgPh"></text>
         <text x="372" y="175" class="lbl dim" style="text-anchor:end" id="svgPhNote"></text>
       </svg>
+      </div>
 
       <div class="chk-side">
         <div id="liveInfo">
@@ -1227,7 +1244,8 @@ let simTarget = 8.5, simLast = {kh:9.0, co2:485};
 
 function chkPing(){                                 // wifi arcs: a message went to / came from the cloud
   const svg = document.getElementById('chk');
-  svg.classList.remove('ping'); void svg.getBBox(); svg.classList.add('ping');
+  chkState.ping = performance.now();
+  svg.classList.remove('ping'); void svg.getBoundingClientRect(); svg.classList.add('ping');
   setTimeout(()=>svg.classList.remove('ping'), 1300);
 }
 
@@ -1235,6 +1253,7 @@ function setChkStage(stage, progress, level){
   const svg = document.getElementById('chk');
   svg.setAttribute('data-stage', stage);
   const lv = (level !== undefined) ? level : (CHK_LEVEL[stage] ?? 0);
+  chkState.stage = stage; chkState.level = lv;   // read every frame by the 3D view
   document.getElementById('chWater').style.transform = 'scaleY(' + Math.max(0, Math.min(1, lv)) + ')';
   const idx = CHK_STAGES.findIndex(s => s.k === stage);
   CHK_STAGES.forEach((s,i)=>{
@@ -1461,6 +1480,357 @@ function animateNumber(el, to, dec, from){
     if (k < 1) requestAnimationFrame(step);
   })(t0);
 }
+
+
+// =====================================================================
+//  3D view of the checker (three.js r128). It draws the same rig as the
+//  2D diagram and reads the same state: the step comes from the 2D svg's
+//  data-stage, the chamber level and readouts from chkState and the svg
+//  text elements, so live and simulate drive both views with no changes.
+//  If WebGL or three.js is unavailable the 2D diagram simply stays up.
+// =====================================================================
+let chkState = {stage:'idle', level:0, ping:0};
+let chkView = '3d';
+const CHK3D = (function(){
+  const T = window.THREE;
+  if (!T) return null;
+  let renderer;
+  try { renderer = new T.WebGLRenderer({antialias:true, alpha:false}); } catch(e) { return null; }
+  if (!renderer || !renderer.getContext()) return null;
+
+  const wrap = document.getElementById('chk3dWrap');
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputEncoding = T.sRGBEncoding;
+  renderer.setClearColor(0x071820, 1);
+  wrap.insertBefore(renderer.domElement, wrap.firstChild);
+
+  const scene = new T.Scene();
+  scene.fog = new T.Fog(0x071820, 140, 260);
+  const cam = new T.PerspectiveCamera(36, 2, 1, 600);
+  const target = new T.Vector3(3, 9, 0);
+
+  // ---------- light ----------
+  scene.add(new T.HemisphereLight(0x9fd4ff, 0x0b1a22, 0.5));
+  const key = new T.DirectionalLight(0xffffff, 0.75); key.position.set(30, 60, 50); scene.add(key);
+  const rim = new T.DirectionalLight(0x3b9fe8, 0.45); rim.position.set(-50, 30, -40); scene.add(rim);
+  const tankGlow = new T.PointLight(0x3b9fe8, 0.9, 50); tankGlow.position.set(-34, 14, 0); scene.add(tankGlow);
+
+  // ---------- materials ----------
+  const M = {
+    glass:  new T.MeshStandardMaterial({color:0xbfe6ff, transparent:true, opacity:0.10, roughness:0.1, metalness:0, depthWrite:false, side:T.DoubleSide}),
+    water:  new T.MeshStandardMaterial({color:0x1f6fae, transparent:true, opacity:0.5, roughness:0.2, depthWrite:false}),
+    waterC: new T.MeshStandardMaterial({color:0x3b9fe8, transparent:true, opacity:0.62, roughness:0.2, depthWrite:false}),
+    dark:   new T.MeshStandardMaterial({color:0x0e2733, roughness:0.6, metalness:0.2}),
+    body:   new T.MeshStandardMaterial({color:0x163746, roughness:0.5, metalness:0.3}),
+    metal:  new T.MeshStandardMaterial({color:0x8fb3c4, roughness:0.35, metalness:0.7}),
+    tube:   new T.MeshStandardMaterial({color:0x2a5568, transparent:true, opacity:0.75, roughness:0.4}),
+    pcb:    new T.MeshStandardMaterial({color:0x10394a, roughness:0.6}),
+    sand:   new T.MeshStandardMaterial({color:0xc9b98f, roughness:1}),
+    bench:  new T.MeshStandardMaterial({color:0x08171e, roughness:0.95}),
+    stone:  new T.MeshStandardMaterial({color:0x5e7480, roughness:1}),
+    probe:  new T.MeshStandardMaterial({color:0x2a3e48, roughness:0.4, metalness:0.4}),
+    bulb:   new T.MeshStandardMaterial({color:0x7fb7d8, emissive:0xf5b95f, emissiveIntensity:0, transparent:true, opacity:0.85}),
+    soda:   new T.MeshStandardMaterial({color:0xe8e3d5, transparent:true, opacity:0.45, depthWrite:false}),
+    bubble: new T.MeshStandardMaterial({color:0xe6f4fb, transparent:true, opacity:0.8, roughness:0.1}),
+    flowW:  new T.MeshBasicMaterial({color:0x5fb8ff}),
+    flowA:  new T.MeshBasicMaterial({color:0xe6f4fb}),
+    flowD:  new T.MeshBasicMaterial({color:0xfff6e0}),
+    led:    new T.MeshBasicMaterial({color:0x3b9fe8}),
+    ledG:   new T.MeshBasicMaterial({color:0x4cbb6e}),
+    wifi:   new T.MeshBasicMaterial({color:0x3b9fe8, transparent:true, opacity:0.15}),
+    coral1: new T.MeshStandardMaterial({color:0xff6b5e, roughness:0.8}),
+    coral2: new T.MeshStandardMaterial({color:0xc77dff, roughness:0.8}),
+    fish:   new T.MeshStandardMaterial({color:0xf5b95f, roughness:0.5}),
+    edge:   new T.LineBasicMaterial({color:0x2b5568}),
+    edgeHot:new T.LineBasicMaterial({color:0xff6b5e})
+  };
+  const add = (geo, mat, x, y, z, parent) => { const m = new T.Mesh(geo, mat); m.position.set(x||0, y||0, z||0); (parent||scene).add(m); return m; };
+  const edges = (mesh, mat) => { const l = new T.LineSegments(new T.EdgesGeometry(mesh.geometry, 20), mat || M.edge); mesh.add(l); return l; };
+
+  // ---------- bench ----------
+  const bench = add(new T.BoxGeometry(112, 2, 42), M.bench, 2, -1, 0);
+  const grid = new T.GridHelper(112, 28, 0x123544, 0x0c2430); grid.position.set(2, 0.02, 0); grid.scale.z = 42/112; scene.add(grid);
+
+  // ---------- reef tank ----------
+  const tank = add(new T.BoxGeometry(30, 22, 18), M.glass, -34, 11, 0); edges(tank);
+  add(new T.BoxGeometry(29.4, 18, 17.4), M.water, -34, 9.8, 0);
+  add(new T.BoxGeometry(29.4, 1.6, 17.4), M.sand, -34, 1.1, 0);
+  const coral = (x, z, mat, h) => {
+    const g = new T.Group(); g.position.set(x, 1.8, z); scene.add(g);
+    add(new T.CylinderGeometry(0.35, 0.5, h, 6), mat, 0, h/2, 0, g);
+    const b1 = add(new T.CylinderGeometry(0.25, 0.35, h*0.6, 6), mat, 0.9, h*0.7, 0, g); b1.rotation.z = -0.6;
+    const b2 = add(new T.CylinderGeometry(0.25, 0.35, h*0.5, 6), mat, -0.8, h*0.6, 0.3, g); b2.rotation.z = 0.7;
+  };
+  coral(-42, 3, M.coral1, 6); coral(-29, -4, M.coral2, 5); coral(-38, -5, M.coral1, 4);
+  const fish = new T.Group(); scene.add(fish);
+  const fb = add(new T.SphereGeometry(1, 16, 12), M.fish, 0, 0, 0, fish); fb.scale.set(1.6, 0.9, 0.6);
+  const ft = add(new T.ConeGeometry(0.8, 1.2, 4), M.fish, -1.9, 0, 0, fish); ft.rotation.z = Math.PI/2;
+  const fish2 = fish.clone(); fish2.scale.setScalar(0.6); fish2.children.forEach(c => c.material = M.soda); scene.add(fish2);
+
+  // ---------- reaction chamber ----------
+  const CH = {x:8, z:0, r:4, h:18};
+  const chamber = add(new T.CylinderGeometry(CH.r, CH.r, CH.h, 32, 1, true), M.glass, CH.x, CH.h/2, CH.z);
+  const chEdge = edges(chamber);
+  add(new T.CircleGeometry(CH.r, 32), M.glass, CH.x, 0.05, CH.z).rotation.x = -Math.PI/2;
+  add(new T.CylinderGeometry(CH.r + 0.6, CH.r + 0.6, 1, 32), M.body, CH.x, CH.h + 0.5, CH.z);
+  const chWater = add(new T.CylinderGeometry(CH.r - 0.3, CH.r - 0.3, 1, 32), M.waterC, CH.x, 0.5, CH.z);
+  add(new T.CylinderGeometry(2.2, 2.2, 0.8, 20), M.stone, CH.x + 1.2, 0.6, CH.z - 0.6);
+  const WATER_TOP = CH.h - 1.2, WATER_BOT = 0.2;
+
+  // pH probe
+  const PR = {x:CH.x - 1.4, z:CH.z + 1.2};
+  add(new T.CylinderGeometry(0.55, 0.55, 26, 12), M.probe, PR.x, 4 + 13, PR.z);
+  const bulb = add(new T.SphereGeometry(0.95, 16, 12), M.bulb, PR.x, 3.6, PR.z);
+  const bulbHalo = add(new T.SphereGeometry(1.6, 16, 12),
+    new T.MeshBasicMaterial({color:0xf5b95f, transparent:true, opacity:0, depthWrite:false}), PR.x, 3.6, PR.z);
+
+  // bubbles
+  const bubbles = [];
+  for (let i = 0; i < 34; i++) {
+    const b = add(new T.SphereGeometry(0.22 + Math.random()*0.28, 8, 6), M.bubble, 0, 0, 0);
+    b.userData = {ph: Math.random(), a: Math.random()*Math.PI*2, r: Math.random()*1.8, sp: 0.55 + Math.random()*0.5};
+    b.visible = false; bubbles.push(b);
+  }
+
+  // ---------- pumps ----------
+  function pumpHead(x, y, z, rot){
+    const g = new T.Group(); g.position.set(x, y, z); if (rot) g.rotation.y = rot; scene.add(g);
+    add(new T.BoxGeometry(5.5, 5.5, 3.2), M.body, 0, 0, -0.4, g);
+    const ring = add(new T.CylinderGeometry(2.3, 2.3, 0.6, 28), M.dark, 0, 0, 1.4, g); ring.rotation.x = Math.PI/2;
+    const rotor = new T.Group(); rotor.position.set(0, 0, 1.8); g.add(rotor);
+    for (let i = 0; i < 3; i++) {
+      const a = i * Math.PI * 2 / 3;
+      const r = add(new T.CylinderGeometry(0.45, 0.45, 0.7, 10), M.metal, Math.cos(a)*1.4, Math.sin(a)*1.4, 0, rotor);
+      r.rotation.x = Math.PI/2;
+    }
+    add(new T.CylinderGeometry(0.35, 0.35, 0.8, 8), M.metal, 0, 0, 0, rotor).rotation.x = Math.PI/2;
+    return {g, rotor};
+  }
+  const p1 = pumpHead(-8, 4.2, 6);
+  const pd = pumpHead(-4, 3.2, -12);
+  // doser bottle
+  const bottle = add(new T.CylinderGeometry(3, 3, 10, 24), M.glass, -13, 5, -12); edges(bottle);
+  add(new T.CylinderGeometry(2.8, 2.8, 7, 24), M.soda, -13, 3.6, -12);
+  add(new T.CylinderGeometry(1.2, 1.2, 1.2, 16), M.body, -13, 10.6, -12);
+
+  // air pump with fan
+  const ap = new T.Group(); ap.position.set(23, 3.5, 5); scene.add(ap);
+  add(new T.BoxGeometry(8, 7, 5), M.body, 0, 0, 0, ap);
+  const grille = add(new T.CylinderGeometry(2.8, 2.8, 0.3, 28), M.dark, 0, 0, 2.6, ap); grille.rotation.x = Math.PI/2;
+  const fan = new T.Group(); fan.position.set(0, 0, 2.85); ap.add(fan);
+  for (let i = 0; i < 4; i++) {
+    const bl = add(new T.BoxGeometry(0.7, 2.2, 0.12), M.metal, 0, 0, 0, fan);
+    bl.rotation.z = i * Math.PI / 2; bl.position.set(Math.sin(i*Math.PI/2)*1.1, Math.cos(i*Math.PI/2)*1.1, 0); bl.rotation.y = 0.4;
+  }
+
+  // SCD40 on a post, sampling the intake line
+  add(new T.CylinderGeometry(0.4, 0.4, 9, 8), M.dark, 34, 4.5, 5);
+  const scd = add(new T.BoxGeometry(5, 3.2, 1), M.pcb, 34, 10.5, 5); edges(scd);
+  const scdLed = add(new T.SphereGeometry(0.35, 8, 6), M.ledG, 32.3, 11.4, 5.6);
+
+  // ESP32 controller on a stand
+  const esp = new T.Group(); esp.position.set(31, 15, -9); esp.rotation.x = -0.25; scene.add(esp);
+  add(new T.CylinderGeometry(0.5, 0.5, 15, 8), M.dark, 0, -7.5, 0, esp);
+  const board = add(new T.BoxGeometry(13, 8, 0.8), M.pcb, 0, 0, 0, esp); edges(board);
+  add(new T.BoxGeometry(3.6, 2.6, 0.6), M.metal, -3, 0.5, 0.6, esp);
+  for (let i = 0; i < 4; i++) add(new T.BoxGeometry(1.4, 0.9, 0.9), M.dark, 3.8, 2.6 - i*1.6, 0.6, esp);
+  const espLed = add(new T.SphereGeometry(0.4, 8, 6), M.led, -5.4, 3, 0.6, esp);
+  const wifi = [];
+  for (let i = 0; i < 3; i++) {
+    const w = add(new T.TorusGeometry(1.6 + i*1.3, 0.16, 6, 24, Math.PI/2), M.wifi.clone(), 5.2, 4.2, 0.2, esp);
+    w.rotation.z = Math.PI/4; wifi.push(w);
+  }
+
+  // ---------- tubes and the particles that run along them ----------
+  const V = (x,y,z) => new T.Vector3(x,y,z);
+  function tube(points, mat){
+    const c = new T.CatmullRomCurve3(points, false, 'catmullrom', 0.15);
+    add(new T.TubeGeometry(c, 90, 0.42, 8, false), mat || M.tube);
+    return c;
+  }
+  function flow(curves, mat, n, size){
+    const parts = [];
+    curves.forEach(c => { for (let i = 0; i < n; i++) {
+      const s = add(new T.SphereGeometry(size || 0.3, 6, 5), mat); s.visible = false;
+      parts.push({s, c, ph: i / n});
+    }});
+    return parts;
+  }
+  const cTank = tube([V(-26,3,4), V(-26,21,4), V(-24,24,4), V(-19,24,5), V(-15,10,6), V(-10.7,4.2,6)]);
+  const cCh   = tube([V(-5.3,4.2,6), V(0,3.2,6), V(4.5,1.8,3), V(CH.x,1.5,CH.z+1)]);
+  const cAirIn= tube([V(50,3.5,5), V(36,3.5,5), V(27,3.5,5)], M.tube);
+  const cAir  = tube([V(19,3.5,5), V(16,8,4), V(15,22,1), V(11,22.5,0), V(CH.x+1.2,20,CH.z-0.6), V(CH.x+1.2,1.2,CH.z-0.6)]);
+  const cDose = tube([V(-13,11.2,-12), V(-10,14,-12), V(-6.7,3.2,-12)]);
+  const cDose2= tube([V(-1.3,3.2,-12), V(1,8,-12), V(-14,26,-6), V(-24,24.5,-4), V(-25,22.5,-4)]);
+  tube([V(PR.x,30,PR.z), V(PR.x,32,PR.z), V(18,33,-6), V(28,24,-9), V(28.5,19,-9)], M.dark);
+  tube([V(34,8,5), V(34,3.8,5)], M.tube);
+  const fW  = flow([cTank, cCh], M.flowW, 16, 0.32);
+  const fA  = flow([cAirIn, cAir], M.flowA, 14, 0.26);
+  const fD  = flow([cDose, cDose2], M.flowD, 10, 0.24);
+  const drips = [];
+  for (let i = 0; i < 4; i++) { const d = add(new T.SphereGeometry(0.32, 8, 6), M.flowD, -25, 22, -4); d.visible = false; drips.push(d); }
+
+  // ---------- labels (canvas sprites) ----------
+  function label(text, x, y, z, opts){
+    opts = opts || {};
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128;
+    const tex = new T.CanvasTexture(cv); tex.encoding = T.sRGBEncoding; tex.anisotropy = 4;
+    const sp = new T.Sprite(new T.SpriteMaterial({map:tex, transparent:true, depthTest:false}));
+    sp.position.set(x, y, z); sp.scale.set(opts.w || 20, (opts.w || 20) / 4, 1); sp.renderOrder = 10; scene.add(sp);
+    const obj = {sp, cv, tex, text:null, set(t, color){
+      if (t === this.text && color === this.color) return; this.text = t; this.color = color;
+      const g = cv.getContext('2d'); g.clearRect(0,0,512,128);
+      if (!t) { tex.needsUpdate = true; return; }
+      const fam = opts.mono ? "'IBM Plex Mono',monospace" : "'Chakra Petch',sans-serif";
+      let fs = opts.size || 52;
+      do { g.font = '600 ' + fs + 'px ' + fam; fs -= 2; } while (g.measureText(t).width > 450 && fs > 18);   // shrink to fit
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      if (opts.pill) { const w = Math.min(500, g.measureText(t).width + 40);
+        g.fillStyle = 'rgba(6,20,27,.78)'; g.strokeStyle = 'rgba(59,159,232,.45)'; g.lineWidth = 3;
+        g.beginPath(); if (g.roundRect) g.roundRect(256 - w/2, 18, w, 92, 18); else g.rect(256 - w/2, 18, w, 92); g.fill(); g.stroke(); }
+      g.fillStyle = color || opts.color || '#B5CCD6'; g.fillText(t, 256, 66); tex.needsUpdate = true; }};
+    obj.set(text);
+    return obj;
+  }
+  label('REEF TANK', -34, -4.5, 9);
+  label('DOSER · NaHCO₃', -9, 16.5, -12);
+  label('PUMP 1', -8, 9.5, 8);
+  label('CHAMBER', CH.x, -4.5, 6);
+  label('pH PROBE', PR.x - 8, 31, PR.z);
+  label('AIR PUMP', 23, -4.5, 8);
+  label('AIR IN', 48, 7, 5, {w:13});
+  const lCO2 = label('', 34, 15.8, 5, {pill:true, mono:true, w:18, color:'#E8E3D5'});
+  const lESP = label('', 31, 26.5, -9, {pill:true, mono:true, w:24, color:'#3B9FE8'});
+  const lPH  = label('', CH.x - 12, 16, 5, {mono:true, w:22, size:64, color:'#F5B95F'});
+  const lPHn = label('', CH.x - 12, 12.4, 5, {w:18, size:40, color:'#8FA9B5'});
+
+  // ---------- camera control: drag to orbit, wheel / pinch to zoom ----------
+  const orb = {th:0.35, ph:1.12, r:90, th0:0.35, ph0:1.12, r0:90, last:0};
+  const ptrs = new Map(); let pinch0 = 0;
+  const el = renderer.domElement; el.style.touchAction = 'none';
+  el.addEventListener('pointerdown', e => { ptrs.set(e.pointerId, {x:e.clientX, y:e.clientY}); el.setPointerCapture(e.pointerId); orb.last = performance.now(); });
+  el.addEventListener('pointermove', e => {
+    if (!ptrs.has(e.pointerId)) return;
+    const p = ptrs.get(e.pointerId), dx = e.clientX - p.x, dy = e.clientY - p.y;
+    ptrs.set(e.pointerId, {x:e.clientX, y:e.clientY}); orb.last = performance.now();
+    if (ptrs.size === 1) { orb.th -= dx * 0.006; orb.ph = Math.max(0.35, Math.min(1.45, orb.ph - dy * 0.005)); }
+    else if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinch0) orb.r = Math.max(55, Math.min(200, orb.r * pinch0 / d)); pinch0 = d; }
+  });
+  const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch0 = 0; };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', e => { e.preventDefault(); orb.r = Math.max(55, Math.min(200, orb.r * (1 + Math.sign(e.deltaY) * 0.08))); orb.last = performance.now(); }, {passive:false});
+  el.addEventListener('dblclick', () => resetView());
+  function resetView(){ orb.th = orb.th0; orb.ph = orb.ph0; orb.r = orb.r0; orb.last = 0; }
+
+  function resize(){
+    const w = wrap.clientWidth || 600, h = Math.round(w * (w < 600 ? 0.75 : 0.46));
+    renderer.setSize(w, h, false); renderer.domElement.style.width = w + 'px'; renderer.domElement.style.height = h + 'px';
+    cam.aspect = w / h; cam.updateProjectionMatrix();
+    orb.r0 = w < 600 ? 125 : 90; if (!orb.last) orb.r = orb.r0;
+  }
+  window.addEventListener('resize', resize); resize();
+
+  // ---------- per-frame animation driven by the current step ----------
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let level = 0, visible = true, t0 = performance.now(), prev = t0;
+  new IntersectionObserver(es => { visible = es[0].isIntersecting; }).observe(wrap);
+  const txt = id => (document.getElementById(id) || {}).textContent || '';
+
+  function frame(now){
+    requestAnimationFrame(frame);
+    if (!visible || document.hidden || chkView !== '3d') { prev = now; return; }
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    const t = (now - t0) / 1000;
+    const st = chkState.stage;
+    const run = (s) => st === s;
+
+    // camera: gentle sway when nobody is steering
+    if (!reduced && now - orb.last > 6000) orb.th = orb.th0 + Math.sin(t * 0.12) * 0.35;
+    cam.position.set(target.x + orb.r * Math.sin(orb.ph) * Math.sin(orb.th),
+                     target.y + orb.r * Math.cos(orb.ph),
+                     target.z + orb.r * Math.sin(orb.ph) * Math.cos(orb.th));
+    cam.lookAt(target);
+
+    // chamber water follows the requested level
+    level += (Math.max(0, Math.min(1, chkState.level)) - level) * Math.min(1, dt * 3.5);
+    const hgt = Math.max(0.01, (WATER_TOP - WATER_BOT) * level);
+    chWater.scale.y = hgt; chWater.position.y = WATER_BOT + hgt / 2; chWater.visible = level > 0.01;
+
+    // pumps
+    const pdir = run('fill') ? 1 : (run('drain') || run('return')) ? -1 : 0;
+    p1.rotor.rotation.z -= pdir * dt * 7;
+    if (run('dose')) pd.rotor.rotation.z -= dt * 6;
+    if (run('bubble')) fan.rotation.z -= dt * 22;
+
+    const moveFlow = (parts, on, dir, speed) => parts.forEach(p => {
+      p.s.visible = on; if (!on) return;
+      let u = (p.ph + dir * t * speed) % 1; if (u < 0) u += 1;
+      p.s.position.copy(p.c.getPointAt(u));
+    });
+    moveFlow(fW, pdir !== 0, pdir || 1, 0.35);
+    moveFlow(fA, run('bubble'), 1, 0.55);
+    moveFlow(fD, run('dose'), 1, 0.3);
+    drips.forEach((d, i) => { d.visible = run('dose'); if (!d.visible) return;
+      const u = (t * 1.1 + i / drips.length) % 1; d.position.set(-25, 22.4 - u * 3.6, -4); });
+
+    // bubbles rise only while bubbling and only inside the water
+    const top = WATER_BOT + hgt;
+    bubbles.forEach(b => {
+      b.visible = run('bubble') && level > 0.5; if (!b.visible) return;
+      const u = (b.userData.ph + t * b.userData.sp * 0.55) % 1, y = 1.2 + u * (top - 1.4);
+      const a = b.userData.a + u * 6;
+      b.position.set(CH.x + 1.2 + Math.cos(a) * (0.4 + b.userData.r * u), y, CH.z - 0.6 + Math.sin(a) * (0.4 + b.userData.r * u));
+    });
+
+    // probe glows while it is being read
+    const reading = run('tankph') || run('read');
+    const pulse = 0.5 + 0.5 * Math.sin(t * 5);
+    M.bulb.emissiveIntensity = reading ? 0.4 + 0.9 * pulse : run('settle') ? 0.3 : 0;
+    bulbHalo.material.opacity = reading ? 0.12 + 0.18 * pulse : 0;
+    bulbHalo.scale.setScalar(reading ? 1 + 0.5 * ((t * 0.8) % 1) : 1);
+
+    // LEDs and wifi
+    const busy = st !== 'idle';
+    espLed.visible = Math.sin(t * (busy ? 12 : 2.6)) > -0.2;
+    scdLed.visible = Math.sin(t * (run('bubble') ? 7 : 2)) > -0.3;
+    const since = (now - chkState.ping) / 1000;
+    wifi.forEach((w, i) => { const k = since - i * 0.12;
+      w.material.opacity = (k > 0 && k < 1.2) ? 0.15 + 0.85 * Math.sin(Math.PI * k / 1.2) : 0.15; });
+
+    // fault: chamber outline flashes
+    chEdge.material = (run('fault') && Math.sin(t * 10) > 0) ? M.edgeHot : M.edge;
+
+    // fish
+    fish.position.set(-34 + Math.sin(t * 0.35) * 9, 11 + Math.sin(t * 0.9) * 1.5, Math.cos(t * 0.35) * 4);
+    fish.rotation.y = Math.atan2(Math.sin(t * 0.35) * 4, Math.cos(t * 0.35) * 9);      // face the way it swims
+    fish2.position.set(-34 + Math.sin(t * 0.5 + 2) * 10, 7 + Math.sin(t * 1.3) * 1, Math.cos(t * 0.5 + 2) * 5);
+    fish2.rotation.y = Math.atan2(Math.sin(t * 0.5 + 2) * 5, Math.cos(t * 0.5 + 2) * 10);
+
+    // readouts mirror the 2D view's text
+    lCO2.set('CO₂ ' + txt('svgCo2'));
+    const espTxt = txt('svgEsp'), kh = txt('svgEsp2');
+    lESP.set('ESP32 · ' + espTxt + (kh ? ' · ' + kh : ''), st === 'fault' ? '#FF6B5E' : '#3B9FE8');
+    lPH.set(txt('svgPh')); lPHn.set(txt('svgPhNote'));
+
+    renderer.render(scene, cam);
+  }
+  requestAnimationFrame(frame);
+  return {resetView, resize};
+})();
+
+function setChkView(v){
+  if (v === '3d' && !CHK3D) { toast('3D needs WebGL, which this browser does not offer; showing 2D'); v = '2d'; }
+  chkView = v;
+  document.getElementById('chk3dWrap').hidden = (v !== '3d');
+  document.getElementById('chk').style.display = (v === '3d') ? 'none' : '';
+  document.getElementById('v3d').classList.toggle('on', v === '3d');
+  document.getElementById('v2d').classList.toggle('on', v === '2d');
+  try { localStorage.setItem('kh_chk_view', v); } catch(e) {}
+  if (v === '3d' && CHK3D) CHK3D.resize();
+}
+(function(){ let v = '3d'; try { v = localStorage.getItem('kh_chk_view') || '3d'; } catch(e) {} setChkView(v); })();
 
 // Highlight the correct filter button on load based on saved preference
 document.querySelectorAll('[data-range]').forEach(b => {
