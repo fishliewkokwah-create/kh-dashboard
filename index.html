@@ -95,6 +95,24 @@
   .spin-dot{width:12px;height:12px;border-radius:50%;background:var(--slate);flex-shrink:0}
   .spin-dot.on{background:var(--aqua);animation:pulse 1.2s infinite;box-shadow:0 0 10px var(--aqua)}
   [hidden]{display:none!important}
+  body.hide-settings .controls, body.hide-settings .settings-inline{display:none!important}
+  .settings-bar{grid-column:1 / -1;display:flex;align-items:center;gap:16px;flex-wrap:wrap;
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 18px}
+  .switch{display:flex;align-items:center;gap:12px;cursor:pointer;user-select:none;margin:0;
+    text-transform:none;letter-spacing:0;font-size:.9rem;color:var(--sand)}
+  .switch input{position:absolute;opacity:0;width:1px;height:1px}
+  .switch .track{width:52px;height:28px;border-radius:14px;background:#0A1A22;border:1px solid #2B5568;
+    position:relative;flex-shrink:0;transition:background .25s,border-color .25s}
+  .switch .knob{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#7A96A3;
+    transition:transform .25s cubic-bezier(.3,.7,.3,1),background .25s;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+  .switch input:checked + .track{background:var(--aqua-dim);border-color:var(--aqua)}
+  .switch input:checked + .track .knob{transform:translateX(24px);background:var(--sand)}
+  .switch input:focus-visible + .track{outline:2px solid var(--aqua);outline-offset:2px}
+  .sw-text{font-family:'Chakra Petch';letter-spacing:.08em;text-transform:uppercase;font-size:.78rem}
+  .sw-text b{margin-left:6px;color:var(--slate);font-weight:600}
+  .switch input:checked ~ .sw-text b{color:var(--aqua)}
+  .sw-note{font-size:.72rem;color:var(--slate)}
+  .controls{animation:rise-in .35s ease both}
   .tstrip{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:14px}
   @media(max-width:900px){.tstrip{grid-template-columns:repeat(2,1fr)}}
   .tile{background:#06141B;border:1px solid var(--line);border-radius:8px;padding:9px 11px;min-width:0}
@@ -471,7 +489,7 @@
         <span style="width:16px;height:10px;background:transparent;
                      border:1px solid #1F3F52;display:inline-block"></span>lights on
       </span>
-      <span style="display:flex;align-items:center;gap:5px;margin-left:auto">
+      <span class="settings-inline" style="display:flex;align-items:center;gap:5px;margin-left:auto">
         on <input id="inLightsOn" type="number" min="0" max="23" step="1"
                   style="width:46px;padding:3px;font-size:.62rem;text-align:center">
         off <input id="inLightsOff" type="number" min="0" max="23" step="1"
@@ -480,9 +498,11 @@
       </span>
       <span style="display:flex;align-items:center;gap:5px">
         <span style="width:16px;height:0;border-top:1px dashed #9A7B3C;display:inline-block"></span>pH ref
+        <span class="settings-inline" style="display:flex;align-items:center;gap:5px">
         <input id="inPHTarget" type="number" min="6" max="9.5" step="0.05"
                style="width:52px;padding:3px;font-size:.62rem;text-align:center">
         <button onclick="setPHTarget()" style="padding:3px 9px;font-size:.62rem">set</button>
+        </span>
       </span>
     </div>
   </div>
@@ -493,8 +513,18 @@
     <div class="chart-box" style="min-height:220px"><canvas id="roomChart"></canvas></div>
   </div>
 
+  <!-- settings switch: every parameter panel below is hidden until it is turned on -->
+  <div class="settings-bar">
+    <label class="switch" for="setSwitch">
+      <input type="checkbox" id="setSwitch" onchange="setSettingsVisible(this.checked)">
+      <span class="track"><span class="knob"></span></span>
+      <span class="sw-text">Settings &amp; calibration <b id="setState">hidden</b></span>
+    </label>
+    <span class="sw-note" id="setNote">Turn on to change targets, timing, calibration and dosing.</span>
+  </div>
+
   <!-- controls -->
-  <div class="controls">
+  <div class="controls" id="controls">
     <div class="panel ctl">
       <label for="inTarget">KH target (dKH)</label>
       <input id="inTarget" type="number" step="0.1" min="6" max="12" value="8.5">
@@ -2078,6 +2108,21 @@ function renderTimers(){
 }
 setInterval(renderTimers, 1000);
 renderTimers();
+
+
+// Settings switch: all parameter inputs stay hidden unless it is on. The choice
+// is remembered per browser, and it starts hidden so a stray tap on the tablet
+// cannot change the device.
+function setSettingsVisible(on){
+  document.body.classList.toggle('hide-settings', !on);
+  document.getElementById('setSwitch').checked = on;
+  document.getElementById('setState').textContent = on ? 'shown' : 'hidden';
+  document.getElementById('setNote').textContent = on
+    ? 'Changes here are sent to the device. Turn off when finished.'
+    : 'Turn on to change targets, timing, calibration and dosing.';
+  try { localStorage.setItem('kh_settings_open', on ? '1' : '0'); } catch(e) {}
+}
+(function(){ let on = false; try { on = localStorage.getItem('kh_settings_open') === '1'; } catch(e) {} setSettingsVisible(on); })();
 
 // Highlight the correct filter button on load based on saved preference
 document.querySelectorAll('[data-range]').forEach(b => {
