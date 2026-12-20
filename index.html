@@ -1632,4 +1632,677 @@ const CHK3D = (function(){
     ledG:   new T.MeshBasicMaterial({color:0x4cbb6e}),
     wifi:   new T.MeshBasicMaterial({color:0x3b9fe8, transparent:true, opacity:0.15}),
     coral1: new T.MeshStandardMaterial({color:0xff6b5e, roughness:0.8}),
-    coral2: new T
+    coral2: new T.MeshStandardMaterial({color:0xc77dff, roughness:0.8}),
+    fish:   new T.MeshStandardMaterial({color:0xf5b95f, roughness:0.5}),
+    edge:   new T.LineBasicMaterial({color:0x2b5568}),
+    edgeHot:new T.LineBasicMaterial({color:0xff6b5e})
+  };
+  const add = (geo, mat, x, y, z, parent) => { const m = new T.Mesh(geo, mat); m.position.set(x||0, y||0, z||0); (parent||scene).add(m); return m; };
+  const edges = (mesh, mat) => { const l = new T.LineSegments(new T.EdgesGeometry(mesh.geometry, 20), mat || M.edge); mesh.add(l); return l; };
+
+  // ---------- bench ----------
+  const bench = add(new T.BoxGeometry(112, 2, 42), M.bench, 2, -1, 0);
+  const grid = new T.GridHelper(112, 28, 0x123544, 0x0c2430); grid.position.set(2, 0.02, 0); grid.scale.z = 42/112; scene.add(grid);
+
+  // ---------- reef tank ----------
+  const tank = add(new T.BoxGeometry(30, 22, 18), M.glass, -34, 11, 0); edges(tank);
+  add(new T.BoxGeometry(29.4, 18, 17.4), M.water, -34, 9.8, 0);
+  add(new T.BoxGeometry(29.4, 1.6, 17.4), M.sand, -34, 1.1, 0);
+  const coral = (x, z, mat, h) => {
+    const g = new T.Group(); g.position.set(x, 1.8, z); scene.add(g);
+    add(new T.CylinderGeometry(0.35, 0.5, h, 6), mat, 0, h/2, 0, g);
+    const b1 = add(new T.CylinderGeometry(0.25, 0.35, h*0.6, 6), mat, 0.9, h*0.7, 0, g); b1.rotation.z = -0.6;
+    const b2 = add(new T.CylinderGeometry(0.25, 0.35, h*0.5, 6), mat, -0.8, h*0.6, 0.3, g); b2.rotation.z = 0.7;
+  };
+  coral(-42, 3, M.coral1, 6); coral(-29, -4, M.coral2, 5); coral(-38, -5, M.coral1, 4);
+  const fish = new T.Group(); scene.add(fish);
+  const fb = add(new T.SphereGeometry(1, 16, 12), M.fish, 0, 0, 0, fish); fb.scale.set(1.6, 0.9, 0.6);
+  const ft = add(new T.ConeGeometry(0.8, 1.2, 4), M.fish, -1.9, 0, 0, fish); ft.rotation.z = Math.PI/2;
+  const fish2 = fish.clone(); fish2.scale.setScalar(0.6); fish2.children.forEach(c => c.material = M.soda); scene.add(fish2);
+
+  // ---------- reaction chamber ----------
+  const CH = {x:8, z:0, r:4, h:18};
+  const chamber = add(new T.CylinderGeometry(CH.r, CH.r, CH.h, 32, 1, true), M.glass, CH.x, CH.h/2, CH.z);
+  const chEdge = edges(chamber);
+  add(new T.CircleGeometry(CH.r, 32), M.glass, CH.x, 0.05, CH.z).rotation.x = -Math.PI/2;
+  add(new T.CylinderGeometry(CH.r + 0.6, CH.r + 0.6, 1, 32), M.body, CH.x, CH.h + 0.5, CH.z);
+  const chWater = add(new T.CylinderGeometry(CH.r - 0.3, CH.r - 0.3, 1, 32), M.waterC, CH.x, 0.5, CH.z);
+  add(new T.CylinderGeometry(2.2, 2.2, 0.8, 20), M.stone, CH.x + 1.2, 0.6, CH.z - 0.6);
+  const WATER_TOP = CH.h - 1.2, WATER_BOT = 0.2;
+
+  // pH probe
+  const PR = {x:CH.x - 1.4, z:CH.z + 1.2};
+  add(new T.CylinderGeometry(0.55, 0.55, 26, 12), M.probe, PR.x, 4 + 13, PR.z);
+  const bulb = add(new T.SphereGeometry(0.95, 16, 12), M.bulb, PR.x, 3.6, PR.z);
+  const bulbHalo = add(new T.SphereGeometry(1.6, 16, 12),
+    new T.MeshBasicMaterial({color:0xf5b95f, transparent:true, opacity:0, depthWrite:false}), PR.x, 3.6, PR.z);
+
+  // bubbles
+  const bubbles = [];
+  for (let i = 0; i < 34; i++) {
+    const b = add(new T.SphereGeometry(0.22 + Math.random()*0.28, 8, 6), M.bubble, 0, 0, 0);
+    b.userData = {ph: Math.random(), a: Math.random()*Math.PI*2, r: Math.random()*1.8, sp: 0.55 + Math.random()*0.5};
+    b.visible = false; bubbles.push(b);
+  }
+
+  // ---------- pumps ----------
+  function pumpHead(x, y, z, rot){
+    const g = new T.Group(); g.position.set(x, y, z); if (rot) g.rotation.y = rot; scene.add(g);
+    add(new T.BoxGeometry(5.5, 5.5, 3.2), M.body, 0, 0, -0.4, g);
+    const ring = add(new T.CylinderGeometry(2.3, 2.3, 0.6, 28), M.dark, 0, 0, 1.4, g); ring.rotation.x = Math.PI/2;
+    const rotor = new T.Group(); rotor.position.set(0, 0, 1.8); g.add(rotor);
+    for (let i = 0; i < 3; i++) {
+      const a = i * Math.PI * 2 / 3;
+      const r = add(new T.CylinderGeometry(0.45, 0.45, 0.7, 10), M.metal, Math.cos(a)*1.4, Math.sin(a)*1.4, 0, rotor);
+      r.rotation.x = Math.PI/2;
+    }
+    add(new T.CylinderGeometry(0.35, 0.35, 0.8, 8), M.metal, 0, 0, 0, rotor).rotation.x = Math.PI/2;
+    return {g, rotor};
+  }
+  const p1 = pumpHead(-8, 4.2, 6);
+  const pd = pumpHead(-4, 3.2, -12);
+  // doser bottle
+  const bottle = add(new T.CylinderGeometry(3, 3, 10, 24), M.glass, -13, 5, -12); edges(bottle);
+  add(new T.CylinderGeometry(2.8, 2.8, 7, 24), M.soda, -13, 3.6, -12);
+  add(new T.CylinderGeometry(1.2, 1.2, 1.2, 16), M.body, -13, 10.6, -12);
+
+  // air pump with fan
+  const ap = new T.Group(); ap.position.set(23, 3.5, 5); scene.add(ap);
+  add(new T.BoxGeometry(8, 7, 5), M.body, 0, 0, 0, ap);
+  const grille = add(new T.CylinderGeometry(2.8, 2.8, 0.3, 28), M.dark, 0, 0, 2.6, ap); grille.rotation.x = Math.PI/2;
+  const fan = new T.Group(); fan.position.set(0, 0, 2.85); ap.add(fan);
+  for (let i = 0; i < 4; i++) {
+    const bl = add(new T.BoxGeometry(0.7, 2.2, 0.12), M.metal, 0, 0, 0, fan);
+    bl.rotation.z = i * Math.PI / 2; bl.position.set(Math.sin(i*Math.PI/2)*1.1, Math.cos(i*Math.PI/2)*1.1, 0); bl.rotation.y = 0.4;
+  }
+
+  // SCD40 on a post, sampling the intake line
+  add(new T.CylinderGeometry(0.4, 0.4, 9, 8), M.dark, 34, 4.5, 5);
+  const scd = add(new T.BoxGeometry(5, 3.2, 1), M.pcb, 34, 10.5, 5); edges(scd);
+  const scdLed = add(new T.SphereGeometry(0.35, 8, 6), M.ledG, 32.3, 11.4, 5.6);
+
+  // ESP32 controller on a stand
+  const esp = new T.Group(); esp.position.set(31, 15, -9); esp.rotation.x = -0.25; scene.add(esp);
+  add(new T.CylinderGeometry(0.5, 0.5, 15, 8), M.dark, 0, -7.5, 0, esp);
+  const board = add(new T.BoxGeometry(13, 8, 0.8), M.pcb, 0, 0, 0, esp); edges(board);
+  add(new T.BoxGeometry(3.6, 2.6, 0.6), M.metal, -3, 0.5, 0.6, esp);
+  for (let i = 0; i < 4; i++) add(new T.BoxGeometry(1.4, 0.9, 0.9), M.dark, 3.8, 2.6 - i*1.6, 0.6, esp);
+  const espLed = add(new T.SphereGeometry(0.4, 8, 6), M.led, -5.4, 3, 0.6, esp);
+  const wifi = [];
+  for (let i = 0; i < 3; i++) {
+    const w = add(new T.TorusGeometry(1.6 + i*1.3, 0.16, 6, 24, Math.PI/2), M.wifi.clone(), 5.2, 4.2, 0.2, esp);
+    w.rotation.z = Math.PI/4; wifi.push(w);
+  }
+
+  // ---------- pipes: square runs with rounded bends, one colour per medium ----------
+  const V = (x,y,z) => new T.Vector3(x,y,z);
+  M.pW = new T.MeshStandardMaterial({color:0x2f86c4, transparent:true, opacity:0.78, roughness:0.35});
+  M.pA = new T.MeshStandardMaterial({color:0xd8ecf6, transparent:true, opacity:0.55, roughness:0.3});
+  M.pD = new T.MeshStandardMaterial({color:0xe9dcbc, transparent:true, opacity:0.75, roughness:0.4});
+  M.cab = new T.MeshStandardMaterial({color:0x1a2a32, roughness:0.7});
+  M.clip = new T.MeshStandardMaterial({color:0x0c1c24, roughness:0.8});
+  M.sig = new T.MeshBasicMaterial({color:0x3b9fe8});
+  // Straight segments joined by short quadratic bends, so a run looks like
+  // plumbing laid against the bench instead of a loose hose.
+  function ortho(pts, bend){
+    bend = bend || 1.3;
+    const path = new T.CurvePath();
+    let from = pts[0];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const p = pts[i], a = pts[i-1], b = pts[i+1];
+      const r = Math.min(bend, a.distanceTo(p) / 2, b.distanceTo(p) / 2);
+      const pin  = p.clone().add(a.clone().sub(p).normalize().multiplyScalar(r));
+      const pout = p.clone().add(b.clone().sub(p).normalize().multiplyScalar(r));
+      if (from.distanceTo(pin) > 0.01) path.add(new T.LineCurve3(from, pin));
+      path.add(new T.QuadraticBezierCurve3(pin, p, pout));
+      from = pout;
+    }
+    path.add(new T.LineCurve3(from, pts[pts.length - 1]));
+    return path;
+  }
+  function pipe(pts, mat, rad){
+    const c = ortho(pts);
+    add(new T.TubeGeometry(c, Math.max(60, pts.length * 40), rad || 0.42, 10, false), mat);
+    return c;
+  }
+  function clip(x, y, z, alongX){
+    const m = add(new T.BoxGeometry(alongX ? 0.8 : 1.6, 0.9, alongX ? 1.6 : 0.8), M.clip, x, y, z);
+    return m;
+  }
+  function flow(curves, mat, n, size){
+    const parts = [];
+    curves.forEach(c => { for (let i = 0; i < n; i++) {
+      const s = add(new T.SphereGeometry(size || 0.3, 6, 5), mat); s.visible = false;
+      parts.push({s, c, ph: i / n});
+    }});
+    return parts;
+  }
+  // water: tank -> pump 1 -> chamber, laid low along the front lane (z = 6)
+  const cTank = pipe([V(-23,2.5,6), V(-23,25,6), V(-14,25,6), V(-14,4.2,6), V(-10.75,4.2,6)], M.pW);
+  const cCh   = pipe([V(-5.25,4.2,6), V(-3.5,4.2,6), V(-3.5,1.3,6), V(CH.x,1.3,6), V(CH.x,1.3,1.2)], M.pW);
+  clip(0, 0.5, 6, true); clip(4.5, 0.5, 6, true);
+  // air: outside intake -> air pump -> straight up and over into the airstone
+  const cAirIn= pipe([V(50,3.5,5), V(27,3.5,5)], M.pA);
+  const cAir  = pipe([V(19,3.5,5), V(14,3.5,5), V(14,22,5), V(14,22,-0.6), V(CH.x+1.2,22,-0.6), V(CH.x+1.2,1.2,-0.6)], M.pA);
+  // dose: bottle -> doser pump -> high over the back, down into the tank
+  const cDose = pipe([V(-13,11.2,-12), V(-13,13,-12), V(-8.5,13,-12), V(-8.5,3.2,-12), V(-6.75,3.2,-12)], M.pD, 0.34);
+  const cDose2= pipe([V(-1.25,3.2,-12), V(1,3.2,-12), V(1,27,-12), V(1,27,-4), V(-25,27,-4), V(-25,23.4,-4)], M.pD, 0.34);
+  // probe signal cable and the sensor sampling tee
+  pipe([V(PR.x,30,PR.z), V(PR.x,33,PR.z), V(PR.x,33,-9), V(26,33,-9), V(26,19.3,-9)], M.cab, 0.3);
+  pipe([V(34,3.5,5), V(34,8.9,5)], M.pA, 0.3);
+  // control cables from the controller, bundled along the back edge of the bench
+  const cC1 = pipe([V(30.4,0.35,-9), V(30.4,0.35,-18), V(-4,0.35,-18), V(-4,0.35,-14.2), V(-4,1.4,-14.2)], M.cab, 0.24);   // doser
+  const cC2 = pipe([V(31,0.35,-9), V(31,0.35,-18.7), V(-17,0.35,-18.7), V(-17,0.35,5.6), V(-10.8,1.6,5.6)], M.cab, 0.24); // pump 1
+  const cC3 = pipe([V(31.6,0.35,-9), V(31.6,0.35,-11), V(23,0.35,-11), V(23,0.35,2.3), V(23,1.2,2.3)], M.cab, 0.24);    // air pump
+  [12, -2, -12].forEach(x => clip(x, 0.45, -18.35, true));
+  clip(-17, 0.45, -6, false);
+  const fW  = flow([cTank, cCh], M.flowW, 18, 0.32);
+  const fA  = flow([cAirIn, cAir], M.flowA, 16, 0.26);
+  const fD  = flow([cDose, cDose2], M.flowD, 12, 0.24);
+  const fS1 = flow([cC1], M.sig, 8, 0.2), fS2 = flow([cC2], M.sig, 10, 0.2), fS3 = flow([cC3], M.sig, 6, 0.2);
+  const drips = [];
+  for (let i = 0; i < 4; i++) { const d = add(new T.SphereGeometry(0.32, 8, 6), M.flowD, -25, 22, -4); d.visible = false; drips.push(d); }
+
+  // doser status light: green = auto dosing on, red = off, amber flashing = dosing now
+  const doseLed = add(new T.SphereGeometry(0.55, 12, 8), new T.MeshBasicMaterial({color:0x7a96a3}), -4, 6.4, -11.4);
+  const doseHalo = add(new T.SphereGeometry(1.2, 12, 8), new T.MeshBasicMaterial({color:0x4cbb6e, transparent:true, opacity:0.25, depthWrite:false}), -4, 6.4, -11.4);
+
+  // clock / countdown display standing behind the tank
+  add(new T.CylinderGeometry(0.5, 0.5, 20, 8), M.dark, -40, 10, -15);
+  const lcdCv = document.createElement('canvas'); lcdCv.width = 640; lcdCv.height = 260;
+  const lcdTex = new T.CanvasTexture(lcdCv); lcdTex.encoding = T.sRGBEncoding;
+  const lcd = new T.Group(); lcd.position.set(-40, 24, -15); lcd.scale.setScalar(0.85); scene.add(lcd);
+  add(new T.BoxGeometry(21, 8.6, 0.8), M.pcb, 0, 0, -0.45, lcd);
+  add(new T.PlaneGeometry(20, 8.1), new T.MeshBasicMaterial({map:lcdTex}), 0, 0, 0.01, lcd);
+  let lcdLast = '';
+  function drawLcd(){
+    const v = window.timerView || {};
+    const key = [v.clock, v.l2, v.l3, v.l2c].join('|');
+    if (key === lcdLast) return; lcdLast = key;
+    const g = lcdCv.getContext('2d');
+    g.fillStyle = '#04121A'; g.fillRect(0, 0, 640, 260);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#E8E3D5'; g.font = "600 104px 'IBM Plex Mono',monospace"; g.fillText(v.clock || '--:--:--', 320, 78);
+    g.fillStyle = v.l2c || '#3B9FE8'; g.font = "600 46px 'IBM Plex Mono',monospace"; g.fillText(v.l2 || '', 320, 168);
+    g.fillStyle = '#7A96A3'; g.font = "500 34px 'IBM Plex Mono',monospace"; g.fillText(v.l3 || '', 320, 222);
+    lcdTex.needsUpdate = true;
+  }
+
+  // ---------- labels (canvas sprites) ----------
+  function label(text, x, y, z, opts){
+    opts = opts || {};
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128;
+    const tex = new T.CanvasTexture(cv); tex.encoding = T.sRGBEncoding; tex.anisotropy = 4;
+    const sp = new T.Sprite(new T.SpriteMaterial({map:tex, transparent:true, depthTest:false}));
+    sp.position.set(x, y, z); sp.scale.set(opts.w || 20, (opts.w || 20) / 4, 1); sp.renderOrder = 10; scene.add(sp);
+    const obj = {sp, cv, tex, text:null, set(t, color){
+      if (t === this.text && color === this.color) return; this.text = t; this.color = color;
+      const g = cv.getContext('2d'); g.clearRect(0,0,512,128);
+      if (!t) { tex.needsUpdate = true; return; }
+      const fam = opts.mono ? "'IBM Plex Mono',monospace" : "'Chakra Petch',sans-serif";
+      let fs = opts.size || 52;
+      do { g.font = '600 ' + fs + 'px ' + fam; fs -= 2; } while (g.measureText(t).width > 450 && fs > 18);   // shrink to fit
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      if (opts.pill) { const w = Math.min(500, g.measureText(t).width + 40);
+        g.fillStyle = 'rgba(6,20,27,.78)'; g.strokeStyle = 'rgba(59,159,232,.45)'; g.lineWidth = 3;
+        g.beginPath(); if (g.roundRect) g.roundRect(256 - w/2, 18, w, 92, 18); else g.rect(256 - w/2, 18, w, 92); g.fill(); g.stroke(); }
+      g.fillStyle = color || opts.color || '#B5CCD6'; g.fillText(t, 256, 66); tex.needsUpdate = true; }};
+    obj.set(text);
+    return obj;
+  }
+  label('REEF TANK', -34, -4.5, 9);
+  label('DOSER · NaHCO₃', -15, 15.5, -12);
+  const lAuto = label('', -6, 9.6, -8, {pill:true, w:21, size:48});
+  label('PUMP 1', -8, 9.5, 8);
+  label('CHAMBER', CH.x, -4.5, 6);
+  label('pH PROBE', PR.x - 8, 31, PR.z);
+  label('AIR PUMP', 23, -4.5, 8);
+  label('AIR IN', 48, 7, 5, {w:13});
+  const lCO2 = label('', 34, 15.8, 5, {pill:true, mono:true, w:18, color:'#E8E3D5'});
+  const lESP = label('', 31, 26.5, -9, {pill:true, mono:true, w:24, color:'#3B9FE8'});
+  const lPH  = label('', CH.x + 1, 27.5, 3, {mono:true, w:22, size:64, color:'#F5B95F'});
+  const lPHn = label('', CH.x + 1, 24.6, 3, {w:18, size:40, color:'#8FA9B5'});
+
+  // ---------- camera control: drag to orbit, wheel / pinch to zoom ----------
+  const orb = {th:0.35, ph:1.12, r:90, th0:0.35, ph0:1.12, r0:90, last:0};
+  const ptrs = new Map(); let pinch0 = 0;
+  const el = renderer.domElement; el.style.touchAction = 'none';
+  el.addEventListener('pointerdown', e => { ptrs.set(e.pointerId, {x:e.clientX, y:e.clientY}); el.setPointerCapture(e.pointerId); orb.last = performance.now(); });
+  el.addEventListener('pointermove', e => {
+    if (!ptrs.has(e.pointerId)) return;
+    const p = ptrs.get(e.pointerId), dx = e.clientX - p.x, dy = e.clientY - p.y;
+    ptrs.set(e.pointerId, {x:e.clientX, y:e.clientY}); orb.last = performance.now();
+    if (ptrs.size === 1) { orb.th -= dx * 0.006; orb.ph = Math.max(0.35, Math.min(1.45, orb.ph - dy * 0.005)); }
+    else if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinch0) orb.r = Math.max(55, Math.min(200, orb.r * pinch0 / d)); pinch0 = d; }
+  });
+  const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch0 = 0; };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', e => { e.preventDefault(); orb.r = Math.max(55, Math.min(200, orb.r * (1 + Math.sign(e.deltaY) * 0.08))); orb.last = performance.now(); }, {passive:false});
+  el.addEventListener('dblclick', () => resetView());
+  function resetView(){ orb.th = orb.th0; orb.ph = orb.ph0; orb.r = orb.r0; orb.last = 0; }
+
+  function resize(){
+    const w = wrap.clientWidth || 600, h = Math.round(w * (w < 600 ? 0.75 : 0.46));
+    renderer.setSize(w, h, false); renderer.domElement.style.width = w + 'px'; renderer.domElement.style.height = h + 'px';
+    cam.aspect = w / h; cam.updateProjectionMatrix();
+    orb.r0 = w < 600 ? 125 : 90; if (!orb.last) orb.r = orb.r0;
+  }
+  window.addEventListener('resize', resize); resize();
+
+  // ---------- per-frame animation driven by the current step ----------
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let level = 0, visible = true, t0 = performance.now(), prev = t0;
+  new IntersectionObserver(es => { visible = es[0].isIntersecting; }).observe(wrap);
+  const txt = id => (document.getElementById(id) || {}).textContent || '';
+
+  function frame(now){
+    requestAnimationFrame(frame);
+    if (!visible || document.hidden || chkView !== '3d') { prev = now; return; }
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    const t = (now - t0) / 1000;
+    const st = chkState.stage;
+    const run = (s) => st === s;
+
+    // camera: gentle sway when nobody is steering
+    if (!reduced && now - orb.last > 6000) orb.th = orb.th0 + Math.sin(t * 0.12) * 0.3;
+    cam.position.set(target.x + orb.r * Math.sin(orb.ph) * Math.sin(orb.th),
+                     target.y + orb.r * Math.cos(orb.ph),
+                     target.z + orb.r * Math.sin(orb.ph) * Math.cos(orb.th));
+    cam.lookAt(target);
+
+    // chamber water follows the requested level
+    level += (Math.max(0, Math.min(1, chkState.level)) - level) * Math.min(1, dt * 3.5);
+    const hgt = Math.max(0.01, (WATER_TOP - WATER_BOT) * level);
+    chWater.scale.y = hgt; chWater.position.y = WATER_BOT + hgt / 2; chWater.visible = level > 0.01;
+
+    // pumps
+    const pdir = run('fill') ? 1 : (run('drain') || run('return')) ? -1 : 0;
+    p1.rotor.rotation.z -= pdir * dt * 7;
+    if (run('dose')) pd.rotor.rotation.z -= dt * 6;
+    if (run('bubble')) fan.rotation.z -= dt * 22;
+
+    const moveFlow = (parts, on, dir, speed) => parts.forEach(p => {
+      p.s.visible = on; if (!on) return;
+      let u = (p.ph + dir * t * speed) % 1; if (u < 0) u += 1;
+      p.s.position.copy(p.c.getPointAt(u));
+    });
+    moveFlow(fW, pdir !== 0, pdir || 1, 0.35);
+    moveFlow(fA, run('bubble'), 1, 0.55);
+    moveFlow(fD, run('dose'), 1, 0.3);
+    moveFlow(fS1, run('dose'), 1, 0.9); moveFlow(fS2, pdir !== 0, 1, 0.9); moveFlow(fS3, run('bubble'), 1, 0.9);
+    // doser light: amber flashing while dosing, green when auto dosing is on, red when off
+    const auto = (typeof devCfg !== 'undefined') ? devCfg.auto : undefined;
+    let dc = 0x7a96a3, dTxt = 'AUTO DOSE ?', dCol = '#7A96A3';
+    if (run('dose')) { dc = Math.sin(t * 12) > 0 ? 0xf5b95f : 0x3a2a10; dTxt = 'DOSING'; dCol = '#F5B95F'; }
+    else if (auto === '1') { dc = 0x4cbb6e; dTxt = 'AUTO DOSE ON'; dCol = '#4CBB6E'; }
+    else if (auto === '0') { dc = 0xff6b5e; dTxt = 'AUTO DOSE OFF'; dCol = '#FF6B5E'; }
+    doseLed.material.color.setHex(dc); doseHalo.material.color.setHex(dc);
+    doseHalo.material.opacity = 0.18 + (run('dose') ? 0.25 * (0.5 + 0.5 * Math.sin(t * 12)) : 0.08 * Math.sin(t * 2));
+    lAuto.set(dTxt, dCol);
+    lcd.lookAt(cam.position.x, lcd.position.y, cam.position.z);
+    drawLcd();
+    drips.forEach((d, i) => { d.visible = run('dose'); if (!d.visible) return;
+      const u = (t * 1.1 + i / drips.length) % 1; d.position.set(-25, 22.4 - u * 3.6, -4); });
+
+    // bubbles rise only while bubbling and only inside the water
+    const top = WATER_BOT + hgt;
+    bubbles.forEach(b => {
+      b.visible = run('bubble') && level > 0.5; if (!b.visible) return;
+      const u = (b.userData.ph + t * b.userData.sp * 0.55) % 1, y = 1.2 + u * (top - 1.4);
+      const a = b.userData.a + u * 6;
+      b.position.set(CH.x + 1.2 + Math.cos(a) * (0.4 + b.userData.r * u), y, CH.z - 0.6 + Math.sin(a) * (0.4 + b.userData.r * u));
+    });
+
+    // probe glows while it is being read
+    const reading = run('tankph') || run('read');
+    const pulse = 0.5 + 0.5 * Math.sin(t * 5);
+    M.bulb.emissiveIntensity = reading ? 0.4 + 0.9 * pulse : run('settle') ? 0.3 : 0;
+    bulbHalo.material.opacity = reading ? 0.12 + 0.18 * pulse : 0;
+    bulbHalo.scale.setScalar(reading ? 1 + 0.5 * ((t * 0.8) % 1) : 1);
+
+    // LEDs and wifi
+    const busy = st !== 'idle';
+    espLed.visible = Math.sin(t * (busy ? 12 : 2.6)) > -0.2;
+    scdLed.visible = Math.sin(t * (run('bubble') ? 7 : 2)) > -0.3;
+    const since = (now - chkState.ping) / 1000;
+    wifi.forEach((w, i) => { const k = since - i * 0.12;
+      w.material.opacity = (k > 0 && k < 1.2) ? 0.15 + 0.85 * Math.sin(Math.PI * k / 1.2) : 0.15; });
+
+    // fault: chamber outline flashes
+    chEdge.material = (run('fault') && Math.sin(t * 10) > 0) ? M.edgeHot : M.edge;
+
+    // fish
+    fish.position.set(-34 + Math.sin(t * 0.35) * 9, 11 + Math.sin(t * 0.9) * 1.5, Math.cos(t * 0.35) * 4);
+    fish.rotation.y = Math.atan2(Math.sin(t * 0.35) * 4, Math.cos(t * 0.35) * 9);      // face the way it swims
+    fish2.position.set(-34 + Math.sin(t * 0.5 + 2) * 10, 7 + Math.sin(t * 1.3) * 1, Math.cos(t * 0.5 + 2) * 5);
+    fish2.rotation.y = Math.atan2(Math.sin(t * 0.5 + 2) * 5, Math.cos(t * 0.5 + 2) * 10);
+
+    // readouts mirror the 2D view's text
+    lCO2.set('CO₂ ' + txt('svgCo2'));
+    const espTxt = txt('svgEsp'), kh = txt('svgEsp2');
+    lESP.set('ESP32 · ' + espTxt + (kh ? ' · ' + kh : ''), st === 'fault' ? '#FF6B5E' : '#3B9FE8');
+    lPH.set(txt('svgPh')); lPHn.set(txt('svgPhNote'));
+
+    renderer.render(scene, cam);
+  }
+  requestAnimationFrame(frame);
+  return {resetView, resize};
+})();
+
+function setChkView(v){
+  if (v === '3d' && !CHK3D) { toast('3D needs WebGL, which this browser does not offer; showing 2D'); v = '2d'; }
+  chkView = v;
+  document.getElementById('chk3dWrap').hidden = (v !== '3d');
+  document.getElementById('chk').style.display = (v === '3d') ? 'none' : '';
+  document.getElementById('v3d').classList.toggle('on', v === '3d');
+  document.getElementById('v2d').classList.toggle('on', v === '2d');
+  try { localStorage.setItem('kh_chk_view', v); } catch(e) {}
+  if (v === '3d' && CHK3D) CHK3D.resize();
+}
+(function(){ let v = '3d'; try { v = localStorage.getItem('kh_chk_view') || '3d'; } catch(e) {} setChkView(v); })();
+
+
+// =====================================================================
+//  Clock, next-test countdown and a timer for every step of the cycle.
+//  Planned lengths come from the device's own settings; in live mode the
+//  actual length of each finished step is measured from the status the
+//  device pushes at every step change.
+// =====================================================================
+function plannedSteps(doseMl, bubMin){
+  const fill = +devCfg.fill || 5, ret = +devCfg.ret || 9, bub = bubMin || +devCfg.bub || 15, rate = +devCfg.pd || 1.67;
+  return {drain:ret, fill:fill, tankph:120, bubble:bub*60, settle:60, read:120, return:ret, dose:doseMl > 0 ? doseMl / rate : 0};
+}
+function fmtT(s){
+  if (!isFinite(s)) return '—';
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ':' + String(m).padStart(2,'0') : m) + ':' + String(x).padStart(2,'0');
+}
+let tmr = {cycleStart:null, stepStart:null, actual:{}, lastCycle:null, approx:false, nextAt:null, statusAt:null, sawTest:false};
+let simTimer = null;
+window.timerView = {};
+
+function liveStageChange(prev, stage, s){
+  const now = Date.now(), upd = Date.parse(s.updated_at);
+  // the device pushes status at every step change, so its timestamp is the step's start
+  const at = (isFinite(upd) && now - upd < 90000 && upd <= now + 5000) ? upd : now;
+  const plan = plannedSteps(0), order = CHK_STAGES.map(x => x.k), idx = order.indexOf(stage);
+  if (prev && prev !== 'idle' && prev !== 'fault' && tmr.stepStart) tmr.actual[prev] = (at - tmr.stepStart) / 1000;
+  if (stage === 'idle' || stage === 'fault') {
+    if (prev && prev !== 'idle' && tmr.cycleStart) tmr.lastCycle = (at - tmr.cycleStart) / 1000;
+    tmr.cycleStart = null; tmr.stepStart = null; return;
+  }
+  let start = at;
+  if (prev === null && stage === 'bubble' && s.phase) {          // page opened during bubbling
+    const left = Number(String(s.phase).replace('bubbling_','').replace('min',''));
+    if (isFinite(left)) start = now - Math.max(0, plan.bubble - (left + 0.5) * 60) * 1000;
+  }
+  tmr.stepStart = start;
+  if (prev === null || prev === 'idle' || prev === 'fault' || !tmr.cycleStart) {
+    // a new cycle (or one already running when the page opened): earlier steps we did not see use their planned length
+    let before = 0; for (let i = 0; i < idx; i++) before += plan[order[i]];
+    tmr.cycleStart = start - before * 1000;
+    tmr.approx = (prev === null) || idx > 0;
+    if (prev !== null) tmr.actual = {};
+    tmr.sawTest = true;
+  }
+}
+function liveNextTest(s, stage){
+  const now = Date.now(), upd = Date.parse(s.updated_at);
+  tmr.statusAt = isFinite(upd) ? upd : now;
+  const n = Number(s.next_test_min);
+  // next_in is whole minutes rounded down, so the true time is up to a minute later: aim for the middle
+  if (stage === 'idle' && isFinite(n)) tmr.nextAt = tmr.statusAt + (n + 0.5) * 60000;
+  if (stage !== 'idle') tmr.nextAt = null;
+}
+
+function renderTimers(){
+  const now = new Date();
+  const set = (id, v, cls) => { const e = document.getElementById(id); if (!e) return; e.textContent = v; if (cls !== undefined) e.className = cls; };
+  const clock = now.toLocaleTimeString('en-GB', {hour12:false});
+  set('tClock', clock);
+  set('tDate', now.toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short'}));
+
+  // device freshness
+  const age = tmr.statusAt ? (Date.now() - tmr.statusAt) / 1000 : NaN;
+  set('tAge', isFinite(age) ? fmtT(age) + ' ago' : '—', isFinite(age) && age > 180 ? 'warn' : '');
+  set('tAgeSub', !isFinite(age) ? 'waiting for status' : age > 180 ? 'device may be offline' : 'status from the device');
+
+  // which timeline to show: the simulation's (in real-world time) or the device's
+  const isSim = chkMode === 'sim' && simTimer;
+  const order = CHK_STAGES.map(x => x.k);
+  let stage, stepEl = NaN, stepTot = NaN, cycEl = NaN, cycTot = 0, actual = {}, plan, approx = false;
+  if (isSim) {
+    plan = {}; simTimer.st.forEach(x => plan[x.k] = x.realSec);
+    stage = simTimer.stage;
+    let el = 0;
+    for (const x of simTimer.st) {
+      if (x.k === stage) { stepEl = simTimer.prog * x.realSec; stepTot = x.realSec; el += stepEl; break; }
+      actual[x.k] = x.realSec; el += x.realSec;
+    }
+    if (stage === 'done') { simTimer.st.forEach(x => actual[x.k] = x.realSec); el = simTimer.st.reduce((a,x)=>a+x.realSec,0); }
+    cycEl = el; cycTot = simTimer.st.reduce((a,x)=>a+x.realSec,0);
+  } else {
+    plan = plannedSteps(0); stage = livePhaseKey || 'idle'; actual = tmr.actual; approx = tmr.approx;
+    if (tmr.stepStart && stage !== 'idle') { stepEl = (Date.now() - tmr.stepStart) / 1000; stepTot = plan[stage]; }
+    if (tmr.cycleStart) cycEl = (Date.now() - tmr.cycleStart) / 1000;
+    order.forEach(k => { if (k !== 'dose') cycTot += plan[k]; });
+  }
+  const testing = stage !== 'idle' && stage !== 'done' && stage !== 'fault';
+
+  // next test
+  let l2 = '', l2c = '#3B9FE8';
+  if (!isSim && testing) { set('tNext', 'testing now', 'hot'); set('tNextAt', 'cycle in progress'); l2 = 'TESTING · ' + (CHK_STAGES.find(x=>x.k===stage)||{n:''}).n.toUpperCase(); l2c = '#F5B95F'; }
+  else if (tmr.nextAt) {
+    const left = (tmr.nextAt - Date.now()) / 1000;
+    set('tNext', left > 0 ? '≈ ' + fmtT(left) : 'due now', left > 0 ? '' : 'hot');
+    set('tNextAt', 'at ≈ ' + new Date(tmr.nextAt).toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit'}) +
+        (devCfg.int ? ' · every ' + devCfg.int + ' min' : ''));
+    l2 = 'NEXT TEST ' + (left > 0 ? fmtT(left) : 'DUE');
+  } else { set('tNext', '—'); set('tNextAt', 'waiting for status'); }
+
+  // this step and the whole cycle
+  if (isFinite(stepEl)) {
+    set('tStep', fmtT(stepEl) + ' / ' + fmtT(stepTot), 'hot');
+    set('tStepSub', (CHK_STAGES.find(x=>x.k===stage)||{n:''}).n + ' · ' + fmtT(Math.max(0, stepTot - stepEl)) + ' left' + (isSim ? ' (simulated)' : ''));
+  } else { set('tStep', '—', ''); set('tStepSub', testing ? 'starting' : 'idle'); }
+  let l3 = '';
+  if (isFinite(cycEl) && (testing || stage === 'done')) {
+    let remain = 0, seen = false;
+    if (stage === 'done') remain = 0;
+    else order.forEach(k => { if (k === stage) { seen = true; remain += Math.max(0, (plan[k]||0) - (stepEl||0)); }
+                              else if (seen && k !== 'dose') remain += plan[k] || 0;
+                              else if (seen && isSim) remain += plan[k] || 0; });
+    set('tCycle', (approx ? '≈ ' : '') + fmtT(cycEl) + ' / ' + fmtT(cycTot), testing ? 'hot' : '');
+    set('tCycleSub', stage === 'done' ? 'cycle complete (simulated)' : fmtT(remain) + ' remaining' + (isSim ? ' (simulated)' : ''));
+    l3 = 'STEP ' + fmtT(stepEl) + '  CYCLE ' + fmtT(cycEl) + '/' + fmtT(cycTot);
+  } else {
+    set('tCycle', tmr.lastCycle ? fmtT(tmr.lastCycle) : fmtT(cycTot), '');
+    set('tCycleSub', tmr.lastCycle ? 'last cycle took' : 'planned length');
+    l3 = 'CYCLE LENGTH ' + fmtT(tmr.lastCycle || cycTot);
+  }
+
+  // every step: planned, running, or how long it actually took
+  const idx = order.indexOf(stage === 'done' ? 'zzz' : stage);
+  order.forEach((k, i) => {
+    const e = document.getElementById('stt_' + k); if (!e) return;
+    const p = plan[k];
+    let txt;
+    if (k === stage && isFinite(stepEl)) txt = fmtT(stepEl) + ' / ' + fmtT(p);
+    else if (actual[k] !== undefined) txt = fmtT(actual[k]) + ' ✓';
+    else if (k === 'dose') txt = p > 0 ? fmtT(p) : 'if low';
+    else txt = (approx && idx >= 0 && i < idx ? '≈' : '') + fmtT(p);
+    e.textContent = txt;
+  });
+
+  // 2D doser text and the 3D clock board
+  const a = document.getElementById('svgAuto');
+  if (a) { const on = devCfg.auto === '1'; a.textContent = devCfg.auto === undefined ? '' : on ? 'auto ON' : 'auto OFF';
+           a.style.fill = on ? '#4CBB6E' : '#FF6B5E'; }
+  window.timerView = {clock, l2, l2c, l3};
+}
+setInterval(renderTimers, 1000);
+renderTimers();
+
+
+/* ================= MANUAL WATER TESTS ================= */
+// ok = target band (blue), warn = outside this is red; between is amber.
+const WT_PARAMS = [
+  {k:'sal', name:'Salinity', unit:'ppt', dp:1, ok:[33.5,35.5], warn:[32,36.5]},
+  {k:'po4', name:'PO₄',      unit:'ppm', dp:2, ok:[0.03,0.10], warn:[0.01,0.20]},
+  {k:'no3', name:'NO₃',      unit:'ppm', dp:1, ok:[2,10],      warn:[0.5,25]},
+  {k:'ca',  name:'Ca',       unit:'ppm', dp:0, ok:[400,450],   warn:[380,480]},
+  {k:'mg',  name:'Mg',       unit:'ppm', dp:0, ok:[1250,1400], warn:[1150,1500]},
+  {k:'kh',  name:'KH kit',   unit:'dKH', dp:1, ok:[7,9],       warn:[6.5,10]}
+];
+let wtRows = [], wtSel = localStorage.getItem('kh_wt_sel') || 'sal', wtChart = null;
+
+function wtClass(p, v){
+  if (v < p.warn[0] || v > p.warn[1]) return 'warn';
+  if (v < p.ok[0]   || v > p.ok[1])   return 'hot';
+  return 'ok';
+}
+function wtQueue(){ try { return JSON.parse(localStorage.getItem('kh_wt_queue') || '[]'); } catch(e){ return []; } }
+function wtSetQueue(q){ try { localStorage.setItem('kh_wt_queue', JSON.stringify(q)); } catch(e){}
+  const el = document.getElementById('wtPending');
+  el.textContent = q.length ? q.length + ' record(s) waiting to upload.' : ''; el.style.color = 'var(--amber)'; }
+
+async function wtFlush(){
+  let q = wtQueue(), sent = 0;
+  while (q.length){
+    try {
+      const r = await jsonpRequest(GSCRIPT_URL + '?' + new URLSearchParams(q[0]).toString());
+      if (r !== 'ok') break;
+      q.shift(); wtSetQueue(q); sent++;
+    } catch(e){ break; }
+  }
+  wtSetQueue(q);
+  return sent;
+}
+
+async function saveWaterTest(){
+  const val = id => { const v = document.getElementById(id).value.trim(); return v === '' ? '' : Number(v); };
+  let sal = val('wtSal');
+  if (sal !== '' && sal > 1 && sal < 1.06) sal = +((sal - 1) * 1326).toFixed(1);   // SG (25 °C) -> ppt, approx.
+  const rec = {action:'addtest', device:DEVICE, sal, po4:val('wtPO4'), no3:val('wtNO3'), ca:val('wtCa'),
+               mg:val('wtMg'), kh:val('wtKH'), note:document.getElementById('wtNote').value.trim(),
+               ts:Math.floor(Date.now()/1000), rid:Date.now().toString(36) + Math.random().toString(36).slice(2,7)};
+  if (['sal','po4','no3','ca','mg','kh'].every(k => rec[k] === '')) { toast('Enter at least one test result'); return; }
+  const q = wtQueue(); q.push(rec); wtSetQueue(q);
+  ['wtSal','wtPO4','wtNO3','wtCa','wtMg','wtKH','wtNote'].forEach(id => document.getElementById(id).value = '');
+  // show it at once; the server copy replaces it on the next load
+  wtRows.push({t:new Date(rec.ts*1000).toISOString(), sal:rec.sal, po4:rec.po4, no3:rec.no3, ca:rec.ca, mg:rec.mg, kh:rec.kh, note:rec.note});
+  renderWaterTests();
+  const n = await wtFlush();
+  toast(n ? 'Water test saved' : 'Saved on this tablet — will upload when the connection is back');
+  if (n) loadWaterTests();
+}
+
+function wtLatest(k){
+  for (let i = wtRows.length - 1; i >= 0; i--){
+    const v = wtRows[i][k];
+    if (v !== '' && v !== null && v !== undefined && !isNaN(Number(v))){
+      let prev = null;
+      for (let j = i - 1; j >= 0; j--){ const pv = wtRows[j][k]; if (pv !== '' && pv != null && !isNaN(Number(pv))){ prev = Number(pv); break; } }
+      return {v:Number(v), t:new Date(wtRows[i].t), prev};
+    }
+  }
+  return null;
+}
+
+function renderWaterTests(){
+  const tiles = WT_PARAMS.map(p => {
+    const L = wtLatest(p.k);
+    if (!L) return '<div class="tile"><span>' + p.name + '</span><b>—</b><small>target ' + p.ok[0] + '–' + p.ok[1] + '</small></div>';
+    const days = Math.floor((Date.now() - L.t) / 864e5);
+    const d = L.prev === null ? '' : ' · ' + (L.v - L.prev >= 0 ? '+' : '') + (L.v - L.prev).toFixed(p.dp);
+    return '<div class="tile"><span>' + p.name + ' (' + p.unit + ')</span><b class="' + wtClass(p, L.v) + '">' + L.v.toFixed(p.dp) +
+           '</b><small>' + (days === 0 ? 'today' : days + ' d ago') + d + '</small></div>';
+  }).join('');
+  document.getElementById('wtTiles').innerHTML = tiles;
+
+  document.getElementById('wtTabs').innerHTML = WT_PARAMS.map(p =>
+    '<button class="' + (p.k === wtSel ? 'on' : '') + '" onclick="wtSelect(\'' + p.k + '\')">' + p.name + '</button>').join('');
+
+  const p = WT_PARAMS.find(x => x.k === wtSel) || WT_PARAMS[0];
+  const pts = wtRows.filter(r => r[p.k] !== '' && r[p.k] != null && !isNaN(Number(r[p.k])));
+  const labels = pts.map(r => { const d = new Date(r.t); return d.getDate() + '/' + (d.getMonth()+1); });
+  const vals = pts.map(r => Number(r[p.k]));
+  const band = (v) => pts.map(() => v);
+  if (wtChart) wtChart.destroy();
+  wtChart = new Chart(document.getElementById('wtChart'), {
+    type:'line',
+    data:{labels, datasets:[
+      {label:p.name + ' (' + p.unit + ')', data:vals, borderColor:'#3B9FE8', backgroundColor:'#3B9FE8', tension:.25, pointRadius:4,
+       pointBackgroundColor: vals.map(v => ({ok:'#3B9FE8', hot:'#F5B95F', warn:'#FF6B5E'})[wtClass(p, v)])},
+      {label:'target low',  data:band(p.ok[0]), borderColor:'rgba(59,159,232,.45)', borderDash:[5,4], pointRadius:0, borderWidth:1, fill:false},
+      {label:'target high', data:band(p.ok[1]), borderColor:'rgba(59,159,232,.45)', borderDash:[5,4], pointRadius:0, borderWidth:1,
+       fill:'-1', backgroundColor:'rgba(59,159,232,.07)'}
+    ]},
+    options:{maintainAspectRatio:false, plugins:{legend:{display:false},
+      tooltip:{callbacks:{afterBody:(it) => { const r = pts[it[0].dataIndex]; return r && r.note ? 'Note: ' + r.note : ''; }}}},
+      scales:{x:{ticks:{color:'#57707C',maxTicksLimit:10,font:{size:9}},grid:{color:'#12303E'}},
+              y:{ticks:{color:'#7A96A3'},grid:{color:'#12303E'},
+                 suggestedMin:Math.min(p.ok[0], ...vals) * 0.97, suggestedMax:Math.max(p.ok[1], ...vals) * 1.03}}}
+  });
+  if (!pts.length) document.getElementById('wtRatio').textContent = 'No ' + p.name + ' results yet.';
+
+  // ratios and how this kit KH compares with the unit
+  const ca = wtLatest('ca'), mg = wtLatest('mg'), no3 = wtLatest('no3'), po4 = wtLatest('po4'), kk = wtLatest('kh');
+  const bits = [];
+  if (ca && mg && ca.v > 0) bits.push('Mg : Ca <b>' + (mg.v / ca.v).toFixed(2) + '</b> (natural seawater ≈ 3.1)');
+  if (no3 && po4 && po4.v > 0) bits.push('NO₃ : PO₄ <b>' + Math.round(no3.v / po4.v) + ' : 1</b>');
+  if (kk && khHistory.length){
+    let best = null;
+    for (const r of khHistory){ if (r.status !== 'ok' || !r.kh) continue;
+      const dt = Math.abs(new Date(r.t) - kk.t); if (dt < 3 * 3600e3 && (!best || dt < best.dt)) best = {dt, kh:Number(r.kh)}; }
+    if (best) bits.push('Kit KH vs unit (±3 h): <b>' + kk.v.toFixed(1) + '</b> vs <b>' + best.kh.toFixed(2) + '</b> (' +
+                        (best.kh - kk.v >= 0 ? '+' : '') + (best.kh - kk.v).toFixed(2) + ' dKH)');
+  }
+  if (pts.length) document.getElementById('wtRatio').innerHTML = bits.join(' &nbsp;·&nbsp; ') ||
+    pts.length + ' ' + p.name + ' result(s) recorded.';
+}
+function wtSelect(k){ wtSel = k; try { localStorage.setItem('kh_wt_sel', k); } catch(e){} renderWaterTests(); }
+
+async function loadWaterTests(){
+  if (GSCRIPT_URL.startsWith('PASTE')) { renderWaterTests(); return; }
+  await wtFlush();
+  try {
+    const rows = await jsonpRequest(GSCRIPT_URL + '?action=tests&n=500');
+    if (Array.isArray(rows)) wtRows = rows;
+  } catch(e) {}
+  renderWaterTests();
+}
+
+// Settings switch: all parameter inputs stay hidden unless it is on. The choice
+// is remembered per browser, and it starts hidden so a stray tap on the tablet
+// cannot change the device.
+function setSettingsVisible(on){
+  document.body.classList.toggle('hide-settings', !on);
+  document.getElementById('setSwitch').checked = on;
+  document.getElementById('setState').textContent = on ? 'shown' : 'hidden';
+  document.getElementById('setNote').textContent = on
+    ? 'Changes here are sent to the device. Turn off when finished.'
+    : 'Turn on to change targets, timing, calibration and dosing.';
+  try { localStorage.setItem('kh_settings_open', on ? '1' : '0'); } catch(e) {}
+}
+(function(){ let on = false; try { on = localStorage.getItem('kh_settings_open') === '1'; } catch(e) {} setSettingsVisible(on); })();
+
+// Highlight the correct filter button on load based on saved preference
+document.querySelectorAll('[data-range]').forEach(b => {
+  if (Number(b.dataset.range) === CHART_FILTER_DAYS) b.style.background = 'var(--aqua)';
+  else b.style.background = 'var(--aqua-dim)';
+});
+
+load();
+loadLiveStatus();
+wtSetQueue(wtQueue());
+loadWaterTests();
+setInterval(loadWaterTests, 300000); // water tests + upload retry every 5 min
+setInterval(load, 60000);         // full chart refresh every minute
+setInterval(loadLiveStatus, 10000); // live status every 10s while a test runs
+</script>
+</body>
+</html>
