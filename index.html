@@ -2,7 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#081A22">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>KH Reactor — Reef Alkalinity Control</title>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
@@ -92,6 +97,10 @@
     background-image:radial-gradient(circle,rgba(255,255,255,.35) 1px,transparent 2px);
     background-size:14px 22px;animation:fizz 4s linear infinite;opacity:.6}
   .kh-val span.flash{animation:count-flash 1.2s ease}
+  .install-btn{width:auto;margin:0 0 0 12px;padding:6px 12px;font-size:.66rem}
+  .offline-bar{display:none;background:#3A2A12;color:var(--amber);font-size:.74rem;text-align:center;padding:6px}
+  body.offline .offline-bar{display:block}
+  @media (display-mode: standalone){ header{padding-top:max(16px, env(safe-area-inset-top))} }
   .spin-dot{width:12px;height:12px;border-radius:50%;background:var(--slate);flex-shrink:0}
   .spin-dot.on{background:var(--aqua);animation:pulse 1.2s infinite;box-shadow:0 0 10px var(--aqua)}
   [hidden]{display:none!important}
@@ -250,8 +259,9 @@
 <body>
 <header>
   <h1>KH Reactor <span>/ device KH-01</span></h1>
-  <div class="conn">last log <b id="lastSeen">—</b></div>
+  <div class="conn">last log <b id="lastSeen">—</b><button class="install-btn" id="installBtn" hidden onclick="installApp()">Install app</button></div>
 </header>
+<div class="offline-bar">Offline — showing the last saved page. Live data returns when the connection is back.</div>
 
 <div style="padding:0 22px;max-width:1200px;margin:0 auto">
   <div class="panel chk-panel" id="liveStatusPanel" style="margin-top:14px">
@@ -2275,6 +2285,28 @@ async function loadWaterTests(){
   } catch(e) {}
   renderWaterTests();
 }
+
+/* ================= ANDROID APP (PWA) ================= */
+// Installs from Chrome as a home-screen app; the service worker keeps the page
+// usable when the tablet is offline (it shows the last loaded copy).
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); installEvt = e;
+  document.getElementById('installBtn').hidden = false;
+});
+function installApp(){
+  if (!installEvt) return;
+  installEvt.prompt();
+  installEvt.userChoice.finally(() => { installEvt = null; document.getElementById('installBtn').hidden = true; });
+}
+window.addEventListener('appinstalled', () => { document.getElementById('installBtn').hidden = true; toast('KH Reactor app installed'); });
+function netState(){ document.body.classList.toggle('offline', !navigator.onLine); }
+window.addEventListener('online', () => { netState(); load(); loadLiveStatus(); loadWaterTests(); });
+window.addEventListener('offline', netState);
+netState();
 
 // Settings switch: all parameter inputs stay hidden unless it is on. The choice
 // is remembered per browser, and it starts hidden so a stray tap on the tablet
